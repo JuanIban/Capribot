@@ -5,7 +5,10 @@ Pone música de YouTube en un canal de voz. Anda mientras esta PC esté
 prendida y la ventana del bot (Programa\iniciar.bat) abierta.
 
   Instalador\   Instalar.bat: instala todo lo que haga falta
+                Actualizar.bat: baja la última versión de GitHub
   Programa\     el bot; se prende con iniciar.bat
+
+El código está en https://github.com/JuanIban/Capribot
 
 
 PRIMERA VEZ
@@ -104,34 +107,53 @@ SI ALGO FALLA
   nuevo en "Programa\.env".
 
 
-PASAR EL BOT A OTRA PC (con Windows)
-------------------------------------
-1. Copiá toda esta carpeta, pero en "Programa" dejá afuera "node_modules"
-   y "py" (son de esta PC; en la otra se arman solas). El ".env" tiene el
-   token: pasalo por pendrive o algo tuyo, nunca por un chat.
-2. En la otra PC, doble clic en "Instalador\Instalar.bat". Instala solo lo
-   que falte, con winget (el instalador de programas de Windows):
+INSTALARLO EN OTRA PC (con Windows)
+-----------------------------------
+1. Bajalo de https://github.com/JuanIban/Capribot: con Git,
+   git clone https://github.com/JuanIban/Capribot.git
+   o en la página, "Code" > "Download ZIP" (antes de descomprimir el .zip:
+   clic derecho > Propiedades > tildar "Desbloquear").
+2. Doble clic en "Instalador\Instalar.bat". Instala solo lo que falte, con
+   winget (el instalador de programas de Windows):
    - Node.js (versión LTS). Windows pregunta si permitís cambios: "Sí".
    - Python 3.13, si no tiene uno 3.11 o más nuevo.
+   - Git, para poder actualizar.
    - Los paquetes de Discord y yt-dlp, en la carpeta Programa.
-   Al final dice si falta el token. Se puede abrir las veces que haga
-   falta. Si esa PC no tiene winget, avisa qué bajar a mano.
-3. Apagá el bot en esta PC y prendelo en la otra con "Programa\iniciar.bat".
-   Con el mismo token prendido en dos lados, contesta dos veces.
+   Se puede abrir las veces que haga falta. Si esa PC no tiene winget,
+   avisa qué bajar a mano.
+3. Pegá el token en "Programa\.env" (el instalador lo deja listo para
+   pegar). Pasalo por algo privado, nunca por un chat.
+4. Prendelo con "Programa\iniciar.bat". Con el mismo token, el bot tiene
+   que estar prendido en una sola PC a la vez (si no, contesta dos veces).
+
+
+ACTUALIZAR
+----------
+Doble clic en "Instalador\Actualizar.bat":
+- Si el bot está prendido, lo cierra y al terminar lo vuelve a abrir.
+- Baja la última versión de GitHub y muestra las novedades.
+- Instala lo que haga falta con la versión nueva.
+No toca el token (Programa\.env), los ajustes del modo DJ
+(Programa\ajustes.json) ni el bot.log: no están en GitHub. Si la carpeta
+vino de un .zip, la primera vez la conecta con GitHub. Si en esa copia se
+cambiaron archivos del bot a mano, no la actualiza, para no pisarlos.
 
 
 QUÉ HAY EN LA CARPETA
 ---------------------
+  README.md               lo que muestra la página de GitHub
   Instalador\
     Instalar.bat          lo que se abre para instalar
     instalar.js           los pasos de la instalación
+    Actualizar.bat        lo que se abre para actualizar
+    actualizar.js         los pasos de la actualización
   Programa\
     iniciar.bat           prende el bot
     bot.js                el bot (comandos y canal de voz)
     youtube.js            búsquedas y audio de YouTube, con yt-dlp
     actualizar-ytdlp.js   actualiza yt-dlp (lo corre iniciar.bat)
-    .env                  el token del bot
-    ajustes.json          el modo DJ de cada servidor
-    bot.log               lo que mostró la ventana del bot
-    py\                   Python con yt-dlp
-    node_modules\         paquetes de Discord
+    .env                  el token del bot          (no se sube a GitHub)
+    ajustes.json          el modo DJ de cada servidor (no se sube)
+    bot.log               lo que mostró la ventana   (no se sube)
+    py\                   Python con yt-dlp          (se arma en cada PC)
+    node_modules\         paquetes de Discord        (se arma en cada PC)

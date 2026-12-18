@@ -130,8 +130,8 @@ console.log(versionGit
 // 4) Paquetes de Discord (carpeta node_modules)
 paso(4, 'Paquetes de Discord');
 const npm = WIN // en Windows npm es un .cmd: va por la consola, con el comando entero
-  ? spawnSync('npm install --no-fund --no-audit', { cwd: PROGRAMA, stdio: 'inherit', shell: true })
-  : spawnSync('npm', ['install', '--no-fund', '--no-audit'], { cwd: PROGRAMA, stdio: 'inherit' });
+  ? spawnSync('npm install --no-fund --no-audit --no-update-notifier', { cwd: PROGRAMA, stdio: 'inherit', shell: true })
+  : spawnSync('npm', ['install', '--no-fund', '--no-audit', '--no-update-notifier'], { cwd: PROGRAMA, stdio: 'inherit' });
 if (npm.status !== 0 || !fs.existsSync(path.join(PROGRAMA, 'node_modules', 'discord.js'))) {
   fallar('no se pudieron bajar los paquetes de Discord. Revisá la conexión a internet y volvé a probar.');
 }
