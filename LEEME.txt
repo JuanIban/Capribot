@@ -1,0 +1,137 @@
+BOT DE MÚSICA PARA DISCORD
+==========================
+
+Pone música de YouTube en un canal de voz. Anda mientras esta PC esté
+prendida y la ventana del bot (Programa\iniciar.bat) abierta.
+
+  Instalador\   Instalar.bat: instala todo lo que haga falta
+  Programa\     el bot; se prende con iniciar.bat
+
+
+PRIMERA VEZ
+-----------
+1. Crear el bot en Discord
+   - Entrá a https://discord.com/developers/applications con tu cuenta.
+   - "New Application", ponele un nombre (es el que va a ver la gente)
+     y "Create".
+   - A la izquierda, "Bot". Ahí también le podés poner una foto.
+   - "Reset Token" y copiá el token. Es como una contraseña: no se lo
+     pases a nadie.
+
+2. Abrí el archivo "Programa\.env" con el Bloc de notas, pegá el token
+   después del = (en lugar de PEGAR_ACA_EL_TOKEN) y guardá.
+
+3. Doble clic en "Programa\iniciar.bat". La primera vez la ventana muestra un link
+   ("Para sumarlo a un servidor"): abrilo, elegí tu servidor y autorizá.
+   Hace falta tener el permiso "Gestionar servidor".
+
+
+USO
+---
+Entrá a un canal de voz y escribí en cualquier chat del servidor:
+
+  /play     una canción: el nombre, o el link de un video o de una lista
+  /skip     pasa a la próxima
+  /pausa    pausa
+  /seguir   sigue después de la pausa
+  /cola     lo que suena y lo que sigue
+  /stop     corta todo y sale del canal
+  /help     la lista de comandos (solo la ve quien la pide; los comandos
+            se pueden tocar para usarlos)
+
+La cola:
+  /repetir    nada, este tema o toda la cola
+  /mezclar    mezcla los temas que siguen
+  /sacar      saca un tema de la cola
+  /mover      cambia un tema de lugar
+  /saltar_a   salta directo a un tema de la cola
+  /vaciar     vacía la cola (el tema que suena sigue)
+En /sacar, /mover y /saltar_a, Discord muestra la cola mientras escribís
+parte del nombre: se elige de la lista.
+
+Cada tema que suena tiene su mensaje con botones:
+  ⏮ Anterior   vuelve al tema anterior (apagado si no hay)
+  ⏸ Pausa      pausa; el botón pasa a ▶ Seguir
+  ⏭ Siguiente  pasa al próximo tema de la cola
+  ⏹ Parar      corta todo y sale del canal
+  🔁 Repetir   cambia entre no, tema y cola
+  🔀 Mezclar   mezcla los temas que siguen
+Cuando el tema termina, a ese mensaje se le sacan los botones y sale uno
+nuevo con el tema que sigue.
+
+MODO DJ
+-------
+Para que solo algunos manejen la música. Lo configura quien tenga el
+permiso "Gestionar servidor" (a los demás no les aparece /dj):
+  /dj agregar   suma un rol DJ y prende el modo DJ
+  /dj sacar     saca un rol DJ (sin roles, se apaga)
+  /dj modo      prende o apaga el modo DJ; los roles quedan guardados
+  /dj ver       muestra cómo está
+Con el modo DJ prendido, /play y /cola siguen abiertos para todos. Pausar,
+saltar, parar, repetir, mezclar y cambiar la cola lo pueden hacer: los
+que tienen un rol DJ, los que tienen "Gestionar servidor", quien pidió un
+tema (para saltarlo o sacarlo) y quien esté solo con el bot en el canal.
+Se guarda en Programa\ajustes.json.
+
+- De una lista se toman hasta 100 temas.
+- Con el link de un tema que está dentro de una lista (o de un Mix de
+  YouTube), se pone la lista entera empezando por ese tema; los que
+  estaban antes quedan al final. Las listas privadas ("Me gusta", "Ver más
+  tarde" o una lista privada propia) no se pueden abrir: pone solo el tema.
+- Las transmisiones en vivo no se pueden poner.
+- Cuando termina el último tema, si nadie pide otro, se va a los
+  5 minutos (y lo avisa). También se va si queda solo en el canal
+  1 minuto.
+- La foto del bot se cambia en el portal de Discord, en "Bot" (la que se
+  ve en los mensajes) y en "General Information" > "App Icon" (la que se
+  ve en la lista de comandos). Si no se ve la nueva: Ctrl+R en Discord.
+
+
+SI ALGO FALLA
+-------------
+- Todo lo que muestra la ventana del bot queda también en "Programa\bot.log".
+- Discord dice "La aplicación no respondió" (y en la ventana: "Discord lo
+  dio por vencido"): el bot tardó más de 3 segundos en contestar porque la
+  PC estaba sin memoria libre (por ejemplo, con un juego abierto). Volvé a
+  pedirlo. Si pasa seguido, cerrá lo que ocupe mucha memoria o pasá el bot
+  a otra PC.
+- YouTube dejó de andar: cerrá la ventana y volvé a abrir iniciar.bat.
+  Al arrancar se actualiza yt-dlp solo.
+- Algo de la instalación se rompió: volvé a abrir Instalador\Instalar.bat.
+  Revisa todo y arregla lo que falte. Para reinstalar solo yt-dlp: en la
+  carpeta Programa, node actualizar-ytdlp.js --forzar
+- Si alguien vio el token: en el portal, "Bot" > "Reset Token", y pegá el
+  nuevo en "Programa\.env".
+
+
+PASAR EL BOT A OTRA PC (con Windows)
+------------------------------------
+1. Copiá toda esta carpeta, pero en "Programa" dejá afuera "node_modules"
+   y "py" (son de esta PC; en la otra se arman solas). El ".env" tiene el
+   token: pasalo por pendrive o algo tuyo, nunca por un chat.
+2. En la otra PC, doble clic en "Instalador\Instalar.bat". Instala solo lo
+   que falte, con winget (el instalador de programas de Windows):
+   - Node.js (versión LTS). Windows pregunta si permitís cambios: "Sí".
+   - Python 3.13, si no tiene uno 3.11 o más nuevo.
+   - Los paquetes de Discord y yt-dlp, en la carpeta Programa.
+   Al final dice si falta el token. Se puede abrir las veces que haga
+   falta. Si esa PC no tiene winget, avisa qué bajar a mano.
+3. Apagá el bot en esta PC y prendelo en la otra con "Programa\iniciar.bat".
+   Con el mismo token prendido en dos lados, contesta dos veces.
+
+
+QUÉ HAY EN LA CARPETA
+---------------------
+  Instalador\
+    Instalar.bat          lo que se abre para instalar
+    instalar.js           los pasos de la instalación
+  Programa\
+    iniciar.bat           prende el bot
+    bot.js                el bot (comandos y canal de voz)
+    youtube.js            búsquedas y audio de YouTube, con yt-dlp
+    actualizar-ytdlp.js   actualiza yt-dlp (lo corre iniciar.bat)
+    .env                  el token del bot
+    ajustes.json          el modo DJ de cada servidor
+    bot.log               lo que mostró la ventana del bot
+    py\                   Python con yt-dlp
+    node_modules\         paquetes de Discord

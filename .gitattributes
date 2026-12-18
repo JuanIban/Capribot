@@ -1,0 +1,4 @@
+# Los .bat tienen que bajar con fin de línea de Windows (CRLF): con LF, cmd se confunde con las etiquetas.
+* text=auto
+*.bat text eol=crlf
+*.txt text eol=crlf

@@ -1,0 +1,9 @@
+# Lo de cada PC: nunca se sube (así actualizar no pisa el token ni los ajustes)
+.env
+ajustes.json
+ajustes.json.tmp
+bot.log*
+
+# Se arma en cada PC con Instalador\Instalar.bat
+node_modules/
+py/
