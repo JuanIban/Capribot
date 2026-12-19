@@ -59,21 +59,28 @@ Cada tema que suena tiene su mensaje con botones:
   ⏹ Parar      corta todo y sale del canal
   🔁 Repetir   cambia entre no, tema y cola
   🔀 Mezclar   mezcla los temas que siguen
+  🎧 DJ        prende o apaga el DJ (ver abajo)
 Cuando el tema termina, a ese mensaje se le sacan los botones y sale uno
 nuevo con el tema que sigue.
 
-MODO DJ
--------
-Para que solo algunos manejen la música. Lo configura quien tenga el
-permiso "Gestionar servidor" (a los demás no les aparece /dj):
-  /dj agregar   suma un rol DJ y prende el modo DJ
-  /dj sacar     saca un rol DJ (sin roles, se apaga)
-  /dj modo      prende o apaga el modo DJ; los roles quedan guardados
-  /dj ver       muestra cómo está
-Con el modo DJ prendido, /play y /cola siguen abiertos para todos. Pausar,
-saltar, parar, repetir, mezclar y cambiar la cola lo pueden hacer: los
-que tienen un rol DJ, los que tienen "Gestionar servidor", quien pidió un
-tema (para saltarlo o sacarlo) y quien esté solo con el bot en el canal.
+EL DJ
+-----
+Con el DJ prendido, cuando se termina la cola el bot sigue solo con un tema
+parecido al último que sonó (lo saca de la radio de ese tema en YouTube), y
+así uno tras otro, sin repetir. Se prende y se apaga con /dj o con el botón
+🎧 DJ, y queda guardado para ese servidor. En el mensaje de cada tema que
+puso el DJ dice a cuál se parece. Con Repetir prendido, el DJ no busca nada.
+
+MENSAJE DE DESPEDIDA
+--------------------
+Al irse por inactividad, el bot dice "Me desconecto por inactividad. Bye
+bye 👋" con el emoji :rojito:. Para cambiarlo:
+  /despedida-msg mensaje:...       pone ese mensaje
+  /despedida-msg original:True     vuelve al de siempre
+  /despedida-msg                   muestra cuál está
+Los emojis del servidor se escriben con :nombre: (por ejemplo :rojito:).
+Solo les aparece a los que tienen el permiso "Gestionar servidor"; para
+abrirlo a todos: Ajustes del servidor > Integraciones > el bot.
 Se guarda en Programa\ajustes.json.
 
 - De una lista se toman hasta 100 temas.
@@ -82,9 +89,9 @@ Se guarda en Programa\ajustes.json.
   estaban antes quedan al final. Las listas privadas ("Me gusta", "Ver más
   tarde" o una lista privada propia) no se pueden abrir: pone solo el tema.
 - Las transmisiones en vivo no se pueden poner.
-- Cuando termina el último tema, si nadie pide otro, se va a los
-  5 minutos (y lo avisa). También se va si queda solo en el canal
-  1 minuto.
+- Cuando se termina la cola (y el DJ está apagado), no avisa nada: si
+  nadie pide otro tema, se va a los 5 minutos y se despide. También se va
+  si queda solo en el canal 1 minuto.
 - La foto del bot se cambia en el portal de Discord, en "Bot" (la que se
   ve en los mensajes) y en "General Information" > "App Icon" (la que se
   ve en la lista de comandos). Si no se ve la nueva: Ctrl+R en Discord.
@@ -133,7 +140,7 @@ Doble clic en "Instalador\Actualizar.bat":
 - Si el bot está prendido, lo cierra y al terminar lo vuelve a abrir.
 - Baja la última versión de GitHub y muestra las novedades.
 - Instala lo que haga falta con la versión nueva.
-No toca el token (Programa\.env), los ajustes del modo DJ
+No toca el token (Programa\.env), los ajustes del DJ y la despedida
 (Programa\ajustes.json) ni el bot.log: no están en GitHub. Si la carpeta
 vino de un .zip, la primera vez la conecta con GitHub. Si en esa copia se
 cambiaron archivos del bot a mano, no la actualiza, para no pisarlos.
@@ -153,7 +160,7 @@ QUÉ HAY EN LA CARPETA
     youtube.js            búsquedas y audio de YouTube, con yt-dlp
     actualizar-ytdlp.js   actualiza yt-dlp (lo corre iniciar.bat)
     .env                  el token del bot          (no se sube a GitHub)
-    ajustes.json          el modo DJ de cada servidor (no se sube)
+    ajustes.json          DJ y despedida por servidor (no se sube)
     bot.log               lo que mostró la ventana   (no se sube)
     py\                   Python con yt-dlp          (se arma en cada PC)
     node_modules\         paquetes de Discord        (se arma en cada PC)

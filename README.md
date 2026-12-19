@@ -1,6 +1,6 @@
 # Capribot
 
-Bot de música para Discord: pone YouTube en un canal de voz. Se le pide un tema por nombre, por link o con una lista entera, y tiene cola, botones en cada tema y modo DJ.
+Bot de música para Discord: pone YouTube en un canal de voz. Se le pide un tema por nombre, por link o con una lista entera, y tiene cola, botones en cada tema y un DJ que, cuando se termina la cola, sigue con temas parecidos.
 
 ## Instalar (Windows 10 u 11)
 
@@ -13,10 +13,10 @@ Bot de música para Discord: pone YouTube en un canal de voz. Se le pide un tema
 
 Abrí **`Instalador\Actualizar.bat`**. Baja la última versión de acá y vuelve a instalar lo que haga falta. Si el bot estaba prendido, lo cierra y lo vuelve a abrir.
 
-No toca el token (`Programa\.env`), los ajustes del modo DJ (`Programa\ajustes.json`) ni el `bot.log`: esos archivos no están en el repositorio.
+No toca el token (`Programa\.env`), los ajustes del DJ y la despedida (`Programa\ajustes.json`) ni el `bot.log`: esos archivos no están en el repositorio.
 
 ## Para tener en cuenta
 
 - El token es como una contraseña: nunca lo subas ni lo pases por un chat.
 - Con el mismo token, el bot tiene que estar prendido en una sola PC a la vez.
-- El manual completo (comandos, botones, modo DJ y qué hacer si algo falla) está en [LEEME.txt](LEEME.txt).
+- El manual completo (comandos, botones, el DJ, la despedida y qué hacer si algo falla) está en [LEEME.txt](LEEME.txt).

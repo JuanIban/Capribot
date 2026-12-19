@@ -149,18 +149,43 @@ async function buscar(texto) {
   return { temas: [tema(e)] };
 }
 
+// Temas parecidos a un video, para el DJ: la radio de YouTube Music de ese tema y, si no anda,
+// el "Mix" de YouTube. Sin el tema mismo, sin vivos y sin videos largos (recopilados de una hora).
+const MAX_PARECIDO = 10 * 60;
+async function parecidos(idVideo) {
+  const fuentes = [
+    `https://music.youtube.com/watch?v=${idVideo}&list=RDAMVM${idVideo}`,
+    `https://www.youtube.com/watch?v=${idVideo}&list=RD${idVideo}`,
+  ];
+  let error = null;
+  for (const url of fuentes) {
+    try {
+      const info = await pedirJson(['--yes-playlist', '--playlist-end', '30', '--', url]);
+      const temas = (info.entries || [])
+        .filter(e => sePuede(e) && e.id !== idVideo && e.duration && e.duration <= MAX_PARECIDO)
+        .map(tema);
+      if (temas.length) return temas;
+    } catch (e) {
+      error = e;
+    }
+  }
+  if (error) throw error;
+  return [];
+}
+
 // Clientes de YouTube que se prueban, en orden. "visionos" entrega el audio en ~3 s;
 // los de siempre ("default") hacen esperar la publicidad (6 a 30 s), por eso van de respaldo.
 const CLIENTES = ['visionos', null];
 
 // Abre el audio del video: yt-dlp lo manda por stdout en WebM/Opus, que Discord usa tal cual.
-// Devuelve { stream, cortar(), terminado } — terminado se resuelve con { ok, motivo }.
+// Devuelve { stream, cortar(), terminado } — terminado se resuelve con { ok, motivo, llego } (llego: si mandó algo de audio).
 function abrirAudio(url) {
   const stream = new PassThrough({ highWaterMark: 1 << 20 });
   stream.on('error', () => {});
   let err = '';
   let proc = null;
   let cortado = false;
+  let llegoAlgo = false;
   let avisar;
   const terminado = new Promise(r => { avisar = r; });
 
@@ -172,14 +197,14 @@ function abrirAudio(url) {
     proc.stderr.setEncoding('utf8');
     proc.stderr.on('data', d => { err = (err + d).slice(-8000); });
     proc.stdout.on('error', () => {});
-    proc.stdout.once('data', () => { llego = true; });
+    proc.stdout.once('data', () => { llego = true; llegoAlgo = true; });
     proc.stdout.pipe(stream, { end: false });
     proc.on('error', e => { err += `\nERROR: no se pudo abrir yt-dlp (${e.message})`; });
     proc.on('close', code => {
       if (cortado) return;
       if (code !== 0 && !llego && n + 1 < CLIENTES.length) return intentar(n + 1);
       stream.end();
-      avisar({ ok: code === 0, motivo: code === 0 ? '' : (motivo(err) || 'yt-dlp se cortó.') });
+      avisar({ ok: code === 0, motivo: code === 0 ? '' : (motivo(err) || 'yt-dlp se cortó.'), llego: llegoAlgo });
     });
   }
   intentar(0);
@@ -192,9 +217,9 @@ function abrirAudio(url) {
       cortado = true;
       if (proc) { proc.stdout.unpipe(stream); cortar(proc); }
       stream.end();
-      avisar({ ok: true, motivo: '' });
+      avisar({ ok: true, motivo: '', llego: llegoAlgo });
     },
   };
 }
 
-module.exports = { buscar, abrirAudio, motivo };
+module.exports = { buscar, parecidos, abrirAudio, motivo };

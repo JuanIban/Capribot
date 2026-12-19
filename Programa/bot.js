@@ -1,6 +1,6 @@
 'use strict';
 // Bot de música para Discord: pone YouTube en un canal de voz.
-// Cada tema que suena tiene su panel con botones. Con el modo DJ, solo algunos roles manejan la música.
+// Cada tema que suena tiene su panel con botones. Con el DJ prendido, al terminar la cola sigue con temas parecidos.
 const path = require('node:path');
 const fs = require('node:fs');
 const util = require('node:util');
@@ -28,6 +28,8 @@ const MINUTOS_SIN_MUSICA = SALIR_SIN_MUSICA / 60_000;
 const SALIR_SI_QUEDA_SOLO = 60_000;  // si queda solo en el canal, se va al minuto
 const MOSTRAR_EN_COLA = 10;
 const MAX_HISTORIAL = 50;            // temas que recuerda para "Anterior"
+const MAX_SONARON = 1000;            // temas que recuerda para que el DJ no los repita
+const DJ_PREPARA_A_LOS = 10_000;     // con el último tema de la cola sonando, a los 10 s el DJ ya busca el siguiente
 
 // ---------- Ayudas ----------
 // Lo que se muestra en la ventana también queda en bot.log (pasado 1 MB, el anterior queda como bot.log.1).
@@ -50,15 +52,20 @@ function duracion(seg) {
 const nombre = t => escapeMarkdown(t.titulo).replace(/[[\]]/g, '');
 const enlace = t => `[${nombre(t)}](<${t.url}>)`;
 const conDuracion = t => (t.duracion ? `${enlace(t)} · ${duracion(t.duracion)}` : enlace(t));
-const copia = t => ({ id: t.id, titulo: t.titulo, duracion: t.duracion, url: t.url, pidioId: t.pidioId });
+const copia = t => ({ id: t.id, titulo: t.titulo, duracion: t.duracion, url: t.url, pidioId: t.pidioId, dj: t.dj });
 const SIN_MENCIONES = { parse: [] };
 
-// ---------- Ajustes por servidor (modo DJ), guardados en ajustes.json ----------
+// ---------- Ajustes por servidor, guardados en ajustes.json ----------
+// djAuto: el DJ prendido o apagado · despedida: el mensaje propio al irse (si no hay, va el de siempre).
 const ARCHIVO_AJUSTES = process.env.BOT_AJUSTES || path.join(__dirname, 'ajustes.json');
 let ajustes = {};
 try { ajustes = JSON.parse(fs.readFileSync(ARCHIVO_AJUSTES, 'utf8')); } catch { /* todavía no hay */ }
+// Lo del modo DJ de antes (roles que manejaban la música) ya no se usa: se borra al guardar.
+for (const a of Object.values(ajustes)) {
+  if (a && typeof a === 'object') { delete a.djRoles; delete a.dj; }
+}
 function ajustesDe(guildId) {
-  if (!ajustes[guildId]) ajustes[guildId] = { djRoles: [], dj: false };
+  if (!ajustes[guildId]) ajustes[guildId] = {};
   return ajustes[guildId];
 }
 function guardarAjustes() {
@@ -66,23 +73,7 @@ function guardarAjustes() {
   fs.writeFileSync(temporal, JSON.stringify(ajustes, null, 2));
   fs.renameSync(temporal, ARCHIVO_AJUSTES);
 }
-const modoDj = guildId => { const a = ajustesDe(guildId); return a.dj && a.djRoles.length > 0; };
-const rolesDj = guildId => ajustesDe(guildId).djRoles.map(r => `<@&${r}>`).join(', ');
-
-// Con el modo DJ, maneja la música quien tenga un rol DJ o "Gestionar servidor",
-// quien pidió ese tema (para saltarlo o sacarlo) o quien esté solo con el bot en el canal.
-function puedeManejar(i, cola, tema) {
-  if (!modoDj(i.guildId)) return true;
-  if (i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return true;
-  const roles = i.member?.roles;
-  const susRoles = roles?.cache ? [...roles.cache.keys()] : Array.isArray(roles) ? roles : [];
-  if (ajustesDe(i.guildId).djRoles.some(r => susRoles.includes(r))) return true;
-  if (tema && tema.pidioId === i.user.id) return true;
-  const canal = cola && i.guild?.channels.cache.get(cola.canalVozId);
-  const gente = canal?.members?.filter(m => !m.user.bot);
-  return Boolean(gente && gente.size === 1 && gente.has(i.user.id));
-}
-const sinPermiso = i => soloVos(i, `Está prendido el modo DJ: esto lo manejan ${rolesDj(i.guildId)}.`);
+const djPrendido = guildId => Boolean(ajustesDe(guildId).djAuto);
 
 // ---------- Una cola por servidor ----------
 const colas = new Map();
@@ -103,6 +94,11 @@ function crearCola(guild, canalVoz, canalTexto) {
     proximoPanel: null,   // si lo pidió un botón o un comando, el panel siguiente sale por ahí
     relojInactivo: null,
     relojSolo: null,
+    relojDj: null,
+    sugerencia: null,     // { semilla, temas, fallo, promesa }: los parecidos al último tema, que el DJ ya buscó
+    yaSonaron: new Set(), // ids de lo que sonó, para que el DJ no lo repita
+    fallosDj: 0,          // temas del DJ seguidos que no se pudieron poner
+    buscandoDj: null,     // la búsqueda del DJ que se está esperando, con la cola ya terminada
   };
   cola.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
   cola.player.on(AudioPlayerStatus.Playing, (_antes, ahora) => {
@@ -111,7 +107,11 @@ function crearCola(guild, canalVoz, canalTexto) {
   cola.player.on(AudioPlayerStatus.Idle, () => {
     if (cola.cerrada) return;
     const t = cola.actual;
-    if (t && t.empezo) {
+    // Un tema del que no llegó audio no cuenta como que sonó (el reproductor igual lo da por empezado).
+    const sono = Boolean(t && t.empezo && !t.fallo);
+    if (t?.dj && !sono && !t.saltado) cola.fallosDj++;
+    else if (sono) cola.fallosDj = 0;
+    if (sono) {
       if (cola.repetir === 'tema' && !t.saltado) {
         cola.temas.unshift(copia(t)); // vuelve a sonar el mismo
       } else if (!t.sinHistorial) {
@@ -147,9 +147,23 @@ function emoji(canal, nombreEmoji) {
   return '';
 }
 
+// En un texto escrito a mano, cada :nombre: de un emoji de los servidores del bot pasa a ser ese emoji.
+// Si no hay ninguno con ese nombre, queda como se escribió. Los <:nombre:id> ya armados no se tocan.
+function conEmojis(canal, texto) {
+  return texto.replace(/(?<!<a?):(\w{2,32}):(?!\d+>)/g, (todo, n) => emoji(canal, n.toLowerCase()) || todo);
+}
+
+// El mensaje al irse: el que pusieron con /despedida-msg o, si no hay, el de siempre.
+const DESPEDIDA_DE_SIEMPRE = 'Me desconecto por inactividad. Bye bye 👋';
+function textoDespedida(guildId, canal) {
+  const propio = ajustesDe(guildId).despedida;
+  if (propio) return conEmojis(canal, propio);
+  return `${DESPEDIDA_DE_SIEMPRE} ${emoji(canal, 'rojito')}`.trim();
+}
+
 // Se va solo (5 minutos sin música, o quedó solo en el canal): saluda y sale.
 function despedirse(cola) {
-  avisar(cola, `Me desconecto por inactividad. Bye bye 👋 ${emoji(cola.canalTexto, 'rojito')}`.trim());
+  avisar(cola, textoDespedida(cola.guildId, cola.canalTexto));
   cerrar(cola);
 }
 
@@ -190,12 +204,16 @@ function botones(cola) {
     new ButtonBuilder().setCustomId('musica:repetir').setLabel(`🔁 ${REPETIR[cola.repetir]}`)
       .setStyle(cola.repetir === 'no' ? ButtonStyle.Secondary : ButtonStyle.Success),
     new ButtonBuilder().setCustomId('musica:mezclar').setLabel('🔀 Mezclar').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId('musica:dj').setLabel(`🎧 DJ: ${djPrendido(cola.guildId) ? 'prendido' : 'apagado'}`)
+      .setStyle(djPrendido(cola.guildId) ? ButtonStyle.Success : ButtonStyle.Secondary),
   );
   return [control, colaFila];
 }
 
 function contenidoPanel(cola, nota) {
-  const linea = `**Sonando:** ${conDuracion(cola.actual)}${enPausa(cola) ? ' · en pausa' : ''}`;
+  const t = cola.actual;
+  let linea = `**Sonando:** ${conDuracion(t)}${enPausa(cola) ? ' · en pausa' : ''}`;
+  if (t.dj) linea += `\n-# 🎧 Lo puso el DJ: parecido a ${nombre({ titulo: t.dj })}`;
   return { content: nota ? `${nota}\n${linea}` : linea, components: botones(cola), allowedMentions: SIN_MENCIONES };
 }
 
@@ -206,11 +224,11 @@ function retirarPanel(cola) {
   if (p?.mensaje) cerrarMensaje(p.mensaje, p.tema);
 }
 function cerrarMensaje(mensaje, tema) {
-  mensaje.edit({ content: `Sonó: ${conDuracion(tema)}`, components: [], allowedMentions: SIN_MENCIONES })
+  mensaje.edit({ content: `${tema.fallo ? 'No se pudo poner' : 'Sonó'}: ${conDuracion(tema)}`, components: [], allowedMentions: SIN_MENCIONES })
     .catch(e => log('No pude sacar los botones del panel:', e.message));
 }
 
-// Muestra el panel del tema (o "Terminó la cola", sin botones).
+// Muestra el panel del tema.
 // via: { i, modo: 'update' | 'reply' | 'editReply', nota } — si no, sale como mensaje nuevo en el canal.
 function publicar(cola, datos, tema, via) {
   const mismoMensaje = via?.modo === 'update';
@@ -240,32 +258,111 @@ function actualizarPanel(cola) {
 }
 
 // ---------- Reproducción ----------
-// Pone el próximo tema de la cola (o, si no hay, espera y después se va).
+// Pone el próximo tema de la cola. Si no hay: con el DJ prendido busca uno parecido al último;
+// si no, se queda callado y a los 5 minutos sin música se va.
 function siguiente(cola, via) {
   const t = cola.temas.shift() || null;
   cola.actual = t;
   if (!t) {
-    const fin = `Terminó la cola. Si nadie pide otro tema, me voy en ${MINUTOS_SIN_MUSICA} minutos.`;
-    publicar(cola, { content: via?.nota ? `${via.nota} ${fin}` : fin, components: [], allowedMentions: SIN_MENCIONES }, null, via);
-    if (!cola.relojInactivo) {
-      cola.relojInactivo = setTimeout(() => {
-        cola.relojInactivo = null;
-        if (cola.cerrada || cola.actual) return;
-        despedirse(cola);
-      }, SALIR_SIN_MUSICA);
+    const ultimo = cola.historial.at(-1);
+    if (djPrendido(cola.guildId) && ultimo) {
+      if (cola.fallosDj < 3) return seguirConDj(cola, ultimo, via);
+      log('El DJ no pudo poner 3 temas seguidos: se queda quieto hasta que pidan otro tema.');
     }
-    return;
+    return quedarseSinMusica(cola, via);
   }
   parar(cola, 'relojInactivo');
+  cola.yaSonaron.delete(t.id);
+  cola.yaSonaron.add(t.id);
+  if (cola.yaSonaron.size > MAX_SONARON) cola.yaSonaron.delete(cola.yaSonaron.values().next().value);
   const audio = youtube.abrirAudio(t.url);
   cola.audio = audio;
-  audio.terminado.then(({ ok, motivo }) => {
-    if (!ok && !t.empezo && !t.saltado && !cola.cerrada) avisar(cola, `No pude poner ${enlace(t)}: ${motivo}`);
+  audio.terminado.then(({ ok, motivo, llego }) => {
+    if (!ok && !llego) t.fallo = true;
+    // si falla uno que puso el DJ, no avisa: busca otro (queda en bot.log)
+    if (!ok && !llego && !t.saltado && !cola.cerrada && !t.dj) avisar(cola, `No pude poner ${enlace(t)}: ${motivo}`);
     if (!ok) log('Falló:', t.titulo, '-', motivo);
   });
   cola.player.play(createAudioResource(audio.stream, { inputType: StreamType.WebmOpus, metadata: t }));
   publicar(cola, contenidoPanel(cola, via?.nota), t, via);
-  log('Sonando:', t.titulo);
+  log(t.dj ? 'Sonando (lo puso el DJ):' : 'Sonando:', t.titulo);
+  parar(cola, 'relojDj');
+  cola.relojDj = setTimeout(() => { cola.relojDj = null; if (cola.actual === t) prepararDj(cola); }, DJ_PREPARA_A_LOS);
+}
+
+// Se terminó la cola: no avisa nada. Al panel del último tema se le sacan los botones
+// y, si nadie pide otro tema, a los 5 minutos se despide.
+function quedarseSinMusica(cola, via) {
+  if (via?.modo === 'update' && cola.panel?.mensaje && cola.panel.mensaje.id === via.i.message?.id) {
+    // tocaron ⏭ en el último tema: ese mismo mensaje queda como "Sonó: …"
+    const p = cola.panel;
+    cola.panel = null;
+    via.i.update({ content: `Sonó: ${conDuracion(p.tema)}`, components: [], allowedMentions: SIN_MENCIONES })
+      .catch(e => log('No pude sacar los botones del panel:', e.message));
+  } else {
+    retirarPanel(cola);
+    // a un botón o un comando hay que contestarle igual (Discord da 3 segundos)
+    if (via?.modo === 'update') via.i.deferUpdate().catch(() => {});
+    else if (via?.modo === 'reply') via.i.reply({ content: via.nota || 'Listo.', allowedMentions: SIN_MENCIONES }).catch(e => log('No pude contestar:', e.message));
+    else if (via?.modo === 'editReply') via.i.editReply({ content: via.nota || 'Listo.', allowedMentions: SIN_MENCIONES }).catch(e => log('No pude contestar:', e.message));
+  }
+  if (!cola.relojInactivo) {
+    cola.relojInactivo = setTimeout(() => {
+      cola.relojInactivo = null;
+      // si el DJ está buscando, no se va: cuando termine de buscar, o pone un tema o vuelve a esperar 5 minutos
+      if (cola.cerrada || cola.actual || cola.buscandoDj) return;
+      despedirse(cola);
+    }, SALIR_SIN_MUSICA);
+  }
+}
+
+// ---------- El DJ: temas parecidos al último ----------
+// Busca (una sola vez por tema) los parecidos a "semilla". Si la búsqueda falló, la próxima vez la repite.
+function pedirParecidos(cola, semilla) {
+  const s = cola.sugerencia;
+  if (s && s.semilla === semilla.id && !s.fallo) return s;
+  const nueva = { semilla: semilla.id, temas: null, fallo: false, promesa: null };
+  nueva.promesa = youtube.parecidos(semilla.id).then(
+    temas => { nueva.temas = temas; },
+    e => { nueva.temas = []; nueva.fallo = true; log(`El DJ no pudo buscar parecidos a ${semilla.titulo}:`, e.message); },
+  );
+  cola.sugerencia = nueva;
+  return nueva;
+}
+
+// Con el DJ prendido y el último tema de la cola sonando, ya deja buscados los parecidos,
+// así cuando termina el próximo arranca enseguida.
+function prepararDj(cola) {
+  if (cola.cerrada || !cola.actual || cola.temas.length || cola.repetir !== 'no') return;
+  if (!djPrendido(cola.guildId)) return;
+  pedirParecidos(cola, cola.actual);
+}
+
+// Se terminó la cola con el DJ prendido: pone uno parecido al último que sonó.
+function seguirConDj(cola, semilla, via) {
+  const s = pedirParecidos(cola, semilla);
+  if (s.temas) return ponerParecido(cola, s.temas, semilla, via);
+  // Todavía lo está buscando: se contesta ya (como si terminara la cola) y el panel sale como mensaje nuevo.
+  cola.buscandoDj = s;
+  quedarseSinMusica(cola, via);
+  s.promesa.then(() => {
+    if (cola.buscandoDj === s) cola.buscandoDj = null;
+    if (cola.cerrada || cola.actual || cola.temas.length) return; // mientras tanto pidieron otro tema o lo pararon
+    if (!djPrendido(cola.guildId)) return quedarseSinMusica(cola, null);
+    ponerParecido(cola, s.temas, semilla, null);
+  });
+}
+
+function ponerParecido(cola, lista, semilla, via) {
+  // El primero que no haya sonado; si sonaron todos, uno que no esté entre los últimos 20.
+  const ultimos = new Set(cola.historial.slice(-20).map(t => t.id));
+  const elegido = lista.find(t => !cola.yaSonaron.has(t.id)) || lista.find(t => !ultimos.has(t.id));
+  if (!elegido) {
+    if (lista.length) log(`El DJ no encontró nada nuevo parecido a ${semilla.titulo}.`);
+    return quedarseSinMusica(cola, via);
+  }
+  cola.temas.push({ ...elegido, pidioId: null, dj: semilla.titulo });
+  siguiente(cola, via);
 }
 
 // Corta el tema que suena y pasa al próximo; el panel nuevo sale por "via".
@@ -303,6 +400,7 @@ function cerrar(cola) {
   cola.actual = null;
   parar(cola, 'relojInactivo');
   parar(cola, 'relojSolo');
+  parar(cola, 'relojDj');
   cortarAudio(cola);
   cola.player.stop(true);
   if (cola.conexion && cola.conexion.state.status !== VoiceConnectionStatus.Destroyed) cola.conexion.destroy();
@@ -377,15 +475,12 @@ const COMANDOS = [
   new SlashCommandBuilder().setName('saltar_a').setDescription('Salta directo a un tema de la cola')
     .addIntegerOption(o => opcionTema(o, 'tema', 'El tema que querés que suene ahora')),
   new SlashCommandBuilder().setName('vaciar').setDescription('Vacía la cola (el tema que suena sigue)'),
-  new SlashCommandBuilder().setName('dj').setDescription('Modo DJ: que solo algunos roles manejen la música')
+  new SlashCommandBuilder().setName('dj').setDescription('Prende o apaga el DJ: al terminar la cola, sigo con temas parecidos al último'),
+  new SlashCommandBuilder().setName('despedida-msg').setDescription('Cambia el mensaje que digo cuando me voy por inactividad')
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-    .addSubcommand(s => s.setName('agregar').setDescription('Suma un rol DJ y prende el modo DJ')
-      .addRoleOption(o => o.setName('rol').setDescription('El rol que va a manejar la música').setRequired(true)))
-    .addSubcommand(s => s.setName('sacar').setDescription('Saca un rol DJ')
-      .addRoleOption(o => o.setName('rol').setDescription('El rol que se saca').setRequired(true)))
-    .addSubcommand(s => s.setName('modo').setDescription('Prende o apaga el modo DJ (los roles quedan guardados)')
-      .addBooleanOption(o => o.setName('prendido').setDescription('True = prendido, False = apagado').setRequired(true)))
-    .addSubcommand(s => s.setName('ver').setDescription('Muestra los roles DJ y si el modo está prendido')),
+    .addStringOption(o => o.setName('mensaje').setDescription('Lo que voy a decir (los emojis del servidor van con :nombre:)')
+      .setMaxLength(1000))
+    .addBooleanOption(o => o.setName('original').setDescription('True = vuelvo al mensaje de siempre')),
   new SlashCommandBuilder().setName('help').setDescription('Muestra los comandos del bot'),
 ].map(c => c.toJSON());
 
@@ -453,6 +548,7 @@ async function cmdPlay(i) {
 
   const antes = cola.temas.length;
   cola.temas.push(...res.temas);
+  cola.fallosDj = 0;
   parar(cola, 'relojInactivo');
   log(`/play de ${i.user.username}:`, texto);
   const deLista = res.lista ? `la lista **${escapeMarkdown(res.lista)}** (${res.temas.length} temas)` : '';
@@ -469,7 +565,6 @@ async function cmdPlay(i) {
 function cmdSkip(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola, cola.actual)) return sinPermiso(i);
   const nota = `Salteé ${enlace(cola.actual)}.`;
   if (saltar(cola, { i, modo: 'reply', nota })) return responder(i, nota);
 }
@@ -477,7 +572,6 @@ function cmdSkip(i) {
 function cmdPausa(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   if (enPausa(cola)) return soloVos(i, 'Ya está en pausa. Usá /seguir.');
   if (!cola.player.pause()) return soloVos(i, 'Todavía está cargando el tema. Probá en un segundo.');
   actualizarPanel(cola);
@@ -487,7 +581,6 @@ function cmdPausa(i) {
 function cmdSeguir(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   if (!enPausa(cola)) return soloVos(i, 'No está en pausa.');
   cola.player.unpause();
   actualizarPanel(cola);
@@ -507,6 +600,7 @@ function cmdCola(i) {
     lineas.push(`${resto > 0 ? `…y ${resto} más. ` : ''}${cola.temas.length} en la cola · ${duracion(total)}`);
   }
   if (cola.repetir !== 'no') lineas.push(`🔁 ${TEXTO_REPETIR[cola.repetir]}`);
+  if (djPrendido(i.guildId)) lineas.push('🎧 DJ prendido: cuando se termine la cola, sigo con temas parecidos.');
   let texto = lineas.join('\n');
   if (texto.length > 1990) texto = `${texto.slice(0, 1985)}…`;
   return responder(i, texto);
@@ -515,7 +609,6 @@ function cmdCola(i) {
 function cmdStop(i) {
   const cola = colas.get(i.guildId);
   if (!cola) return soloVos(i, 'No estoy en ningún canal.');
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   cerrar(cola);
   return responder(i, 'Listo: corté la música y salí del canal.');
 }
@@ -523,16 +616,15 @@ function cmdStop(i) {
 function cmdRepetir(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   cola.repetir = i.options.getString('modo', true);
   actualizarPanel(cola);
+  prepararDj(cola);
   return responder(i, TEXTO_REPETIR[cola.repetir]);
 }
 
 function cmdMezclar(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   if (cola.temas.length < 2) return soloVos(i, 'Para mezclar hacen falta al menos 2 temas en la cola.');
   mezclar(cola.temas);
   return responder(i, `Mezclé la cola (${cola.temas.length} temas).`);
@@ -544,15 +636,14 @@ function cmdSacar(i) {
   const n = numeroDeTema(i, cola, 'tema');
   if (!n) return;
   const t = cola.temas[n - 1];
-  if (!puedeManejar(i, cola, t)) return sinPermiso(i);
   cola.temas.splice(n - 1, 1);
+  prepararDj(cola);
   return responder(i, `Saqué de la cola: ${enlace(t)}`);
 }
 
 function cmdMover(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   const desde = numeroDeTema(i, cola, 'tema');
   if (!desde) return;
   const hasta = numeroDeTema(i, cola, 'lugar');
@@ -565,7 +656,6 @@ function cmdMover(i) {
 function cmdSaltarA(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   const n = numeroDeTema(i, cola, 'tema');
   if (!n) return;
   const salteados = cola.temas.splice(0, n - 1);
@@ -577,43 +667,63 @@ function cmdSaltarA(i) {
 function cmdVaciar(i) {
   const cola = colaSonando(i);
   if (!cola) return;
-  if (!puedeManejar(i, cola)) return sinPermiso(i);
   if (!cola.temas.length) return soloVos(i, 'La cola ya está vacía.');
   const cuantos = cola.temas.length;
   cola.temas = [];
+  prepararDj(cola);
   return responder(i, `Vacié la cola (${cuantos} tema${cuantos === 1 ? '' : 's'}). Sigue sonando ${enlace(cola.actual)}.`);
 }
 
-function cmdDj(i) {
-  if (!i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-    return soloVos(i, 'El modo DJ lo configura alguien con permiso de "Gestionar servidor".');
-  }
-  const a = ajustesDe(i.guildId);
-  const sub = i.options.getSubcommand();
-  const estado = () => (modoDj(i.guildId)
-    ? `Modo DJ prendido. Manejan la música: ${rolesDj(i.guildId)} (y quien pidió cada tema puede saltarlo o sacarlo). /play sigue abierto para todos.`
-    : `Modo DJ apagado: todos manejan la música.${a.djRoles.length ? ` Roles DJ guardados: ${rolesDj(i.guildId)}.` : ''}`);
+// Prende o apaga el DJ del servidor (queda guardado). Devuelve cómo quedó.
+function cambiarDj(guildId, quien) {
+  const a = ajustesDe(guildId);
+  a.djAuto = !a.djAuto;
+  guardarAjustes();
+  const cola = colas.get(guildId);
+  if (cola) cola.fallosDj = 0;
+  log(`${quien} ${a.djAuto ? 'prendió' : 'apagó'} el DJ.`);
+  return a.djAuto;
+}
 
-  if (sub === 'agregar' || sub === 'sacar') {
-    const rol = i.options.getRole('rol', true);
-    if (rol.id === i.guildId) return soloVos(i, '@everyone no puede ser rol DJ. Para que todos manejen la música, apagá el modo DJ.');
-    if (sub === 'agregar') {
-      if (!a.djRoles.includes(rol.id)) a.djRoles.push(rol.id);
-      a.dj = true;
-    } else {
-      a.djRoles = a.djRoles.filter(r => r !== rol.id);
-      if (!a.djRoles.length) a.dj = false;
-    }
-  } else if (sub === 'modo') {
-    const prendido = i.options.getBoolean('prendido', true);
-    if (prendido && !a.djRoles.length) return soloVos(i, 'Primero sumá un rol con /dj agregar.');
-    a.dj = prendido;
+const DJ_PRENDIDO = 'DJ prendido: cuando se termine la cola, sigo con temas parecidos al último que sonó.';
+async function cmdDj(i) {
+  const prendido = cambiarDj(i.guildId, i.user.username);
+  const cola = colas.get(i.guildId);
+  const activa = cola && !cola.cerrada ? cola : null;
+  if (activa?.actual) actualizarPanel(activa);
+  if (!prendido) return responder(i, 'DJ apagado: cuando se termine la cola, no sigo con otros temas.');
+  if (activa?.actual) {
+    prepararDj(activa);
+    return responder(i, DJ_PRENDIDO);
   }
-  if (sub !== 'ver') {
+  // Ya se había terminado la cola y sigue en el canal: arranca ahora con uno parecido al último.
+  const ultimo = activa?.historial.at(-1);
+  if (ultimo) {
+    await responder(i, `DJ prendido: sigo con temas parecidos a ${enlace(ultimo)}.`);
+    return seguirConDj(activa, ultimo, null);
+  }
+  return responder(i, DJ_PRENDIDO);
+}
+
+// El mensaje al irse por inactividad: uno propio, o volver al de siempre. Sin nada, muestra cuál está.
+function cmdDespedida(i) {
+  const a = ajustesDe(i.guildId);
+  const mensaje = (i.options.getString('mensaje') || '').trim();
+  const cita = () => textoDespedida(i.guildId, i.channel).split('\n').map(l => `> ${l}`).join('\n');
+  if (i.options.getBoolean('original')) {
+    delete a.despedida;
     guardarAjustes();
-    log(`${i.user.username} cambió el modo DJ (${sub}).`);
+    log(`${i.user.username} volvió al mensaje de despedida de siempre.`);
+    return soloVos(i, `Listo: vuelvo al mensaje de siempre.\n${cita()}`);
   }
-  return responder(i, estado());
+  if (!mensaje) {
+    return soloVos(i, `Cuando me voy por inactividad digo${a.despedida ? '' : ' (es el de siempre)'}:\n${cita()}\n`
+      + `-# Para cambiarlo, escribí el mensaje en ${mencion(i.guildId, 'despedida-msg')}. Para volver al de siempre, poné original en True.`);
+  }
+  a.despedida = mensaje;
+  guardarAjustes();
+  log(`${i.user.username} cambió el mensaje de despedida.`);
+  return soloVos(i, `Listo. Cuando me vaya por inactividad voy a decir:\n${cita()}`);
 }
 
 // La lista de comandos; solo la ve quien la pide.
@@ -636,23 +746,23 @@ function cmdHelp(i) {
     `${c('saltar_a')} — salta directo a un tema de la cola`,
     `${c('vaciar')} — vacía la cola (el tema que suena sigue)`,
     '',
+    '**El DJ**',
+    `${c('dj')} — prende o apaga el DJ: cuando se termina la cola, sigo con temas parecidos al último que sonó`,
+    '',
     '**Botones** (en el mensaje de cada tema)',
-    '⏮ Anterior · ⏸ Pausa · ⏭ Siguiente · ⏹ Parar · 🔁 Repetir · 🔀 Mezclar',
+    '⏮ Anterior · ⏸ Pausa · ⏭ Siguiente · ⏹ Parar · 🔁 Repetir · 🔀 Mezclar · 🎧 DJ',
   ];
   if (i.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
-    lineas.push('', '**Modo DJ** (solo con "Gestionar servidor")',
-      `${c('dj', 'agregar')} · ${c('dj', 'sacar')} — suma o saca un rol DJ`,
-      `${c('dj', 'modo')} — prende o apaga el modo DJ · ${c('dj', 'ver')} — cómo está`);
+    lineas.push('', '**Ajustes**', `${c('despedida-msg')} — cambia el mensaje con el que me despido`);
   }
-  if (modoDj(i.guildId)) lineas.push('', `Modo DJ prendido: pausar, saltar y cambiar la cola lo manejan ${rolesDj(i.guildId)}.`);
-  lineas.push('', `-# Cuando termina el último tema, si nadie pide otro, me voy a los ${MINUTOS_SIN_MUSICA} minutos. También me voy si quedo solo en el canal.`);
+  lineas.push('', `-# DJ ${djPrendido(i.guildId) ? 'prendido' : 'apagado'}. Si no hay más música, me voy a los ${MINUTOS_SIN_MUSICA} minutos; también si quedo solo en el canal.`);
   return soloVos(i, lineas.join('\n'));
 }
 
 const ACCIONES = {
   play: cmdPlay, skip: cmdSkip, pausa: cmdPausa, seguir: cmdSeguir, cola: cmdCola, stop: cmdStop,
   repetir: cmdRepetir, mezclar: cmdMezclar, sacar: cmdSacar, mover: cmdMover, saltar_a: cmdSaltarA, vaciar: cmdVaciar,
-  dj: cmdDj, help: cmdHelp,
+  dj: cmdDj, 'despedida-msg': cmdDespedida, help: cmdHelp,
 };
 
 // Mientras escriben el tema en /sacar, /mover o /saltar_a, Discord muestra la cola para elegir.
@@ -674,7 +784,6 @@ async function botonTocado(i) {
   if (!cola?.actual || cola.panel?.mensaje?.id !== i.message.id) {
     return i.update({ components: [] });
   }
-  if (!puedeManejar(i, cola, accion === 'siguiente' ? cola.actual : null)) return sinPermiso(i);
   log(`${i.user.username} tocó ${accion}.`);
 
   if (accion === 'pausa') {
@@ -692,6 +801,12 @@ async function botonTocado(i) {
   }
   if (accion === 'repetir') {
     cola.repetir = PROXIMO_REPETIR[cola.repetir];
+    prepararDj(cola);
+    return i.update(contenidoPanel(cola));
+  }
+  if (accion === 'dj') {
+    cambiarDj(i.guildId, i.user.username);
+    prepararDj(cola);
     return i.update(contenidoPanel(cola));
   }
   if (accion === 'mezclar') {
